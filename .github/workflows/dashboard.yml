@@ -3,11 +3,18 @@ name: League dashboard
 on:
   # GitHub schedules run in UTC, so each run is listed for both daylight time (PDT) and standard time (PST);
   # the "Check the Pacific time" step below lets only the one matching the current clock through.
+  # GitHub can drop a scheduled run or start it many hours late, so each slot also has two backups later the same
+  # day. Every scheduled run (main or backup) builds only if no scheduled or manual build has refreshed the site
+  # since that slot began (refresh.txt on the live site), so a late or doubled trigger does nothing.
   schedule:
     - cron: "0 11 * * 2"  # Tuesday 4am PDT: the week's results, recap and next-week preview
     - cron: "0 12 * * 2"  # Tuesday 4am PST
     - cron: "0 19 * * 4"  # Thursday noon PDT: stat corrections, fresh projections and preview (recap is kept)
     - cron: "0 20 * * 4"  # Thursday noon PST
+    - cron: "23 14 * * 2"  # backup: Tuesday 7:23am PDT / 6:23am PST
+    - cron: "23 17 * * 2"  # backup: Tuesday 10:23am PDT / 9:23am PST
+    - cron: "23 22 * * 4"  # backup: Thursday 3:23pm PDT / 2:23pm PST
+    - cron: "23 1 * * 5"  # backup: Thursday 6:23pm PDT / 5:23pm PST (Friday in UTC)
   workflow_dispatch:
   push:
     branches: [main]
@@ -35,13 +42,28 @@ jobs:
         id: tz
         run: |
           zone=$(TZ=America/Los_Angeles date +%Z)
+          slot=""
           case "${{ github.event.schedule }}" in
-            "0 11 * * 2"|"0 19 * * 4") want=PDT ;;
-            "0 12 * * 2"|"0 20 * * 4") want=PST ;;
+            "0 11 * * 2") want=PDT; slot=04:00 ;;
+            "0 12 * * 2") want=PST; slot=04:00 ;;
+            "0 19 * * 4") want=PDT; slot=12:00 ;;
+            "0 20 * * 4") want=PST; slot=12:00 ;;
+            "23 14 * * 2"|"23 17 * * 2") want=$zone; slot=04:00 ;;  # backups: either clock
+            "23 22 * * 4"|"23 1 * * 5") want=$zone; slot=12:00 ;;
             *) want=$zone ;;  # pushes and manual runs always build
           esac
-          echo "run=$([ "$zone" = "$want" ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
-          echo "Pacific is on $zone; this trigger is for $want"
+          run=$([ "$zone" = "$want" ] && echo yes || echo no)
+          if [ "$run" = yes ] && [ -n "$slot" ]; then
+            # skip if a scheduled or manual build already refreshed the site since this slot began (Pacific time)
+            last=$(curl -sf "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/refresh.txt" | tr -dc 0-9)
+            start=$(TZ=America/Los_Angeles date -d "today $slot" +%s)
+            if [ -n "$last" ] && [ "$last" -ge "$start" ]; then
+              run=no
+              echo "Already refreshed at $(TZ=America/Los_Angeles date -d @$last), after this slot began"
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "Pacific is on $zone; this trigger is for $want; slot ${slot:-none}; run=$run"
 
   build:
     needs: gate
@@ -75,6 +97,15 @@ jobs:
           # the all-time rivalry column is rewritten once a week, on the Tuesday run
           RIVALRY_REFRESH: ${{ (github.event_name == 'schedule' && contains(github.event.schedule, '* * 2')) && '1' || '0' }}
         run: python -m dashboard.build "$LEAGUE_ID" --out _site --past-cache _past
+      - name: Stamp the refresh time
+        # scheduled and manual builds record when they ran, so backup triggers know the slot is done; pushes carry
+        # the live stamp forward unchanged
+        run: |
+          if [ "${{ github.event_name }}" = schedule ] || [ "${{ github.event_name }}" = workflow_dispatch ]; then
+            date -u +%s > _site/refresh.txt
+          else
+            curl -sf "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/refresh.txt" -o _site/refresh.txt || true
+          fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
