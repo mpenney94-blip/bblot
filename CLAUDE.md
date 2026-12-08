@@ -57,7 +57,10 @@ Run the build without piping its exit code away; an exception mid-build leaves a
 - Commit trailers: `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` and the `Claude-Session:` link.
 - Pushing to `main` under `dashboard/**`, `sleeper.py`, `winprob.py` or the workflow triggers a build. Code changes
   invalidate the finished-season cache.
-- Scheduled runs: Tuesday 4am and Thursday noon Pacific (both UTC times listed; a `gate` job lets the right one through).
+- Scheduled runs: Tuesday 4am and Thursday noon Pacific (both UTC times listed; a `gate` job lets the right one through),
+  plus two backup triggers each (Tue ~7am/10am, Thu ~3pm/6pm PT) because GitHub drops or delays schedules by hours.
+  Scheduled and manual builds write `refresh.txt` (unix time) to the site; every scheduled trigger skips if the site
+  was refreshed since its slot began, so late or doubled triggers do nothing. Pushes carry the live stamp forward.
 
 ## League rules (encoded; playoff format to be confirmed by the owner)
 
