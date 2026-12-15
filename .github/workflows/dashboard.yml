@@ -44,19 +44,25 @@ jobs:
           zone=$(TZ=America/Los_Angeles date +%Z)
           slot=""
           case "${{ github.event.schedule }}" in
-            "0 11 * * 2") want=PDT; slot=04:00 ;;
-            "0 12 * * 2") want=PST; slot=04:00 ;;
-            "0 19 * * 4") want=PDT; slot=12:00 ;;
-            "0 20 * * 4") want=PST; slot=12:00 ;;
-            "23 14 * * 2"|"23 17 * * 2") want=$zone; slot=04:00 ;;  # backups: either clock
-            "23 22 * * 4"|"23 1 * * 5") want=$zone; slot=12:00 ;;
+            "0 11 * * 2") want=PDT; day=2; slot=04:00 ;;
+            "0 12 * * 2") want=PST; day=2; slot=04:00 ;;
+            "0 19 * * 4") want=PDT; day=4; slot=12:00 ;;
+            "0 20 * * 4") want=PST; day=4; slot=12:00 ;;
+            "23 14 * * 2"|"23 17 * * 2") want=$zone; day=2; slot=04:00 ;;  # backups: either clock
+            "23 22 * * 4"|"23 1 * * 5") want=$zone; day=4; slot=12:00 ;;
             *) want=$zone ;;  # pushes and manual runs always build
           esac
           run=$([ "$zone" = "$want" ] && echo yes || echo no)
           if [ "$run" = yes ] && [ -n "$slot" ]; then
             # skip if a scheduled or manual build already refreshed the site since this slot began (Pacific time)
             last=$(curl -sf "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/refresh.txt" | tr -dc 0-9)
-            start=$(TZ=America/Los_Angeles date -d "today $slot" +%s)
+            # the most recent slot (Tuesday 4am or Thursday noon, Pacific) at or before now: GitHub often fires a
+            # trigger hours late, sometimes on the next day, so "today" would point at the wrong slot
+            now=$(date +%s); start=0
+            for back in 0 1 2 3 4 5 6 7; do
+              c=$(TZ=America/Los_Angeles date -d "$(TZ=America/Los_Angeles date -d @$now +%F) $slot $back days ago" +%s)
+              if [ "$(TZ=America/Los_Angeles date -d @$c +%u)" = "$day" ] && [ "$c" -le "$now" ]; then start=$c; break; fi
+            done
             if [ -n "$last" ] && [ "$last" -ge "$start" ]; then
               run=no
               echo "Already refreshed at $(TZ=America/Los_Angeles date -d @$last), after this slot began"
