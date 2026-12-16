@@ -16,6 +16,11 @@ on:
     - cron: "23 22 * * 4"  # backup: Thursday 3:23pm PDT / 2:23pm PST
     - cron: "23 1 * * 5"  # backup: Thursday 6:23pm PDT / 5:23pm PST (Friday in UTC)
   workflow_dispatch:
+    inputs:
+      rivalry:
+        description: "Tuesday update: also rewrite the rivalry column if it's due (every ~55 days)"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ["dashboard/**", "sleeper.py", "winprob.py", ".github/workflows/dashboard.yml"]
@@ -100,8 +105,9 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}  # optional: without it the built-in writer does the trash talk
           # scheduled and manual runs may rewrite the live preview; code pushes reuse what's there
           COMMENTARY_REFRESH: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '0' }}
-          # the all-time rivalry column is rewritten once a week, on the Tuesday run
-          RIVALRY_REFRESH: ${{ (github.event_name == 'schedule' && contains(github.event.schedule, '* * 2')) && '1' || '0' }}
+          # the all-time rivalry column may be rewritten (once it's ~55 days old) on a Tuesday update: the Tuesday schedule,
+          # or a manual run with the rivalry box ticked (the Tuesday Claude scheduled task does that)
+          RIVALRY_REFRESH: ${{ ((github.event_name == 'schedule' && contains(github.event.schedule, '* * 2')) || (github.event_name == 'workflow_dispatch' && inputs.rivalry)) && '1' || '0' }}
         run: python -m dashboard.build "$LEAGUE_ID" --out _site --past-cache _past
       - name: Stamp the refresh time
         # scheduled and manual builds record when they ran, so backup triggers know the slot is done; pushes carry
