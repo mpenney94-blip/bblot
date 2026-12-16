@@ -60,7 +60,9 @@ Run the build without piping its exit code away; an exception mid-build leaves a
 - Scheduled runs: Tuesday 4am and Thursday noon Pacific (both UTC times listed; a `gate` job lets the right one through),
   plus two backup triggers each (Tue ~7am/10am, Thu ~3pm/6pm PT) because GitHub drops or delays schedules by hours.
   Scheduled and manual builds write `refresh.txt` (unix time) to the site; every scheduled trigger skips if the site
-  was refreshed since its slot began, so late or doubled triggers do nothing. Pushes carry the live stamp forward.
+  was refreshed since the most recent slot, so late or doubled triggers do nothing. Pushes carry the live stamp forward.
+  Because GitHub runs these 10+ hours late, two Claude scheduled tasks (on the owner's claude.ai account) start the
+  workflow by hand on time: Tue 4:37am PT (with the `rivalry` input on) and Thu 12:37pm PT. GitHub's triggers stay as fallback.
 
 ## League rules (encoded; playoff format to be confirmed by the owner)
 
