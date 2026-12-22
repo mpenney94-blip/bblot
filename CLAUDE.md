@@ -19,6 +19,8 @@ same, with the dynasty changes below. Fixes to shared code may be worth carrying
 - `dashboard/nemesis.py`: Nemeses (the NFL players who scored the most against each team from opponents' lineups), season
   and all-time (from `nemeses` in each summary.json). The same file is in the Clampions and BBLOT repos.
   Recaps get `nemesis_watch`: players who hit a team that week and rank in its all-time top 3 nemeses.
+- `dashboard/swings.py`: Blown leads and comebacks (best win probability in losses, worst in wins), season and all-time (from
+  `swings` in each summary.json). Same file in both repos. Needs win probability, so `--no-winprob` builds leave it out.
 - `dashboard/commentary.py`: fact sheets and the Claude-written columns (recap, preview, rivalry), with a built-in fallback writer.
 - `dashboard/league_notes.md`: league lore fed to the column writer. Fresh for this league (nothing from Clampions); the
   owner will send lore to add. Every manager is he/him (`config.SHE` is empty).

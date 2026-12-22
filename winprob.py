@@ -110,7 +110,7 @@ def espn_roster_ids(game):
 
 def _play_points(play):
     """Approximate per-play fantasy points by ESPN athlete id."""
-    kind = play["type"]["text"]
+    kind = (play.get("type") or {}).get("text") or ""  # a few old plays have no type
     yds = play.get("statYardage") or 0
     pts = {}
 
@@ -155,7 +155,7 @@ def game_timeline(game):
         last_ts = ts
         period = p["period"]["number"]
         elapsed = min(((period - 1) * 900 + (900 - p["clock"]["value"])) / GAME_SECONDS, 1.0)
-        if p["type"]["text"] == "End of Game":
+        if (p.get("type") or {}).get("text") == "End of Game":
             elapsed = 1.0
         for aid, v in _play_points(p).items():
             cum[aid] = cum.get(aid, 0) + v
@@ -193,9 +193,9 @@ class PlayerCurve:
 def win_probability(league_id, week=None):
     client = SleeperClient()
     state = client.nfl_state()
-    season = state["season"]
     week = week or state["display_week"]
     league = client.league(league_id)
+    season = league["season"]  # the league's own season, not today's: past seasons' week pages use this too
     scoring = league["scoring_settings"]
     players = client.players()
     proj, week_teams = projections(season, week, scoring)
