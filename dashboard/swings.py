@@ -67,13 +67,13 @@ def html(data, name_of, key, missing=()):
 
     def games_table(title, games, k, cut, over):
         if not games:
-            return f'<div style="flex:1;min-width:250px"><b>{title}</b><div class="muted">None</div></div>'
+            return f'<div style="flex:1;min-width:min(380px,100%)"><b>{title}</b><div class="muted">None</div></div>'
         body = "".join(
             f'<tr><td class="muted" style="white-space:nowrap">{when(g)}</td><td>{esc(name_of(g["opp"]))}'
             f'<div class="muted" style="font-size:12px;white-space:nowrap">{g["pf"]:.1f}–{g["pa"]:.1f}</div></td>'
             f'<td class="n" style="white-space:nowrap">' + (f'<b class="{"neg" if over else "pos"}">{pct(g[k])}</b>' if (g[k] > cut) == over else pct(g[k]))
             + '</td></tr>' for g in sorted(games, key=lambda g: -g[k] if over else g[k]))
-        return (f'<div style="flex:1;min-width:250px"><b>{title}</b><table class="picks"><tr><td class="muted">Week</td><td class="muted">Opponent</td>'
+        return (f'<div style="flex:1;min-width:min(380px,100%)"><b>{title}</b><table class="picks"><tr><td class="muted">Week</td><td class="muted">Opponent</td>'
                 f'<td class="n muted">{"Best" if over else "Worst"} odds</td></tr>{body}</table></div>')
     trs = []
     for i, (name, t) in enumerate(rows):
@@ -82,7 +82,7 @@ def html(data, name_of, key, missing=()):
         low = min(t["won"], key=lambda g: g["worst"], default=None)
 
         def ext(g, k):
-            return (f'<td data-v="{g[k]:.4f}" style="white-space:nowrap">{pct(g[k])}<div class="muted" style="font-size:12px">{when(g)} vs. '
+            return (f'<td data-v="{g[k]:.4f}" style="min-width:130px">{pct(g[k])}<div class="muted" style="font-size:12px">{when(g)} vs. '
                     f'{esc(name_of(g["opp"]))}</div></td>') if g else '<td class="muted">–</td>'
         trs.append(
             f'<tr class="xrow" tabindex="0" role="button" aria-expanded="false" aria-controls="{key}-{i}">'
@@ -91,7 +91,7 @@ def html(data, name_of, key, missing=()):
             f'<td class="n team {"pos" if nc > nb else "neg" if nc < nb else ""}" data-v="{nc - nb}">{signed(nc - nb, 0)}</td>'
             f'<td class="n" data-v="{len(t["favored"]) / max(1, len(t["lost"])):.4f}" style="white-space:nowrap">{len(t["favored"])} of {len(t["lost"])}</td>'
             f'{ext(top, "best")}{ext(low, "worst")}</tr>'
-            f'<tr class="xdetail" id="{key}-{i}" hidden><td colspan="7"><div class="xpin" style="display:flex;flex-wrap:wrap;gap:18px">'
+            f'<tr class="xdetail" id="{key}-{i}" hidden><td colspan="7"><div class="xpin" style="display:flex;flex-wrap:wrap;gap:24px;width:min(860px,calc(100vw - 64px))">'
             + games_table("Lost after being favored", t["favored"], "best", BLOWN, True)
             + games_table("Won after being the underdog", t["trailed"], "worst", COMEBACK, False) + '</div></td></tr>')
     gap = f' No win probability was available for week{"s" if len(missing) > 1 else ""} {", ".join(map(str, missing))}.' if missing else ""

@@ -110,7 +110,7 @@ def espn_roster_ids(game):
 
 def _play_points(play):
     """Approximate per-play fantasy points by ESPN athlete id."""
-    kind = play["type"]["text"]
+    kind = (play.get("type") or {}).get("text") or ""  # a few old plays have no type
     yds = play.get("statYardage") or 0
     pts = {}
 
@@ -155,7 +155,7 @@ def game_timeline(game):
         last_ts = ts
         period = p["period"]["number"]
         elapsed = min(((period - 1) * 900 + (900 - p["clock"]["value"])) / GAME_SECONDS, 1.0)
-        if p["type"]["text"] == "End of Game":
+        if (p.get("type") or {}).get("text") == "End of Game":
             elapsed = 1.0
         for aid, v in _play_points(p).items():
             cum[aid] = cum.get(aid, 0) + v
