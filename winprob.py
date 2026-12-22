@@ -193,9 +193,9 @@ class PlayerCurve:
 def win_probability(league_id, week=None):
     client = SleeperClient()
     state = client.nfl_state()
-    season = state["season"]
     week = week or state["display_week"]
     league = client.league(league_id)
+    season = league["season"]  # the league's own season, not today's: past seasons' week pages use this too
     scoring = league["scoring_settings"]
     players = client.players()
     proj, week_teams = projections(season, week, scoring)
