@@ -8,7 +8,7 @@ from dashboard.render import esc, signed
 BLOWN, COMEBACK = 0.75, 0.25  # a loss after being above BLOWN; a win after being below COMEBACK
 
 
-def season(lg, load):
+def season(lg, load, through=None):
     """({owner: [game]}, [weeks with no win probability]); load(week) gives winprob.win_probability's result or None.
     Regular season plus winners-bracket playoff games. game = {week, opp (owner), pf, pa, won, pre, best, worst, playoff}."""
     pairs = [(w, {frozenset(p) for p in lg.opponent(w).items()}, False) for w in lg.weeks]
@@ -16,6 +16,8 @@ def season(lg, load):
     for w, a, b in _playoff_games(lg):
         po[w].add(frozenset((a, b)))
     pairs += [(w, g, True) for w, g in sorted(po.items())]
+    if through is not None:  # as things stood after week `through`
+        pairs = [p for p in pairs if p[0] <= through]
     out, missing = collections.defaultdict(list), []
     for w, want, playoff in pairs:
         wp = load(w)
@@ -42,6 +44,31 @@ def alltime(sums):
         for o, games in ((x.get("swings") or {}).get("games") or {}).items():
             out[o] += [dict(g, season=x["season"]) for g in games]
     return dict(out)
+
+
+def week_facts(lg, w):
+    """For the week-w recap: each game that was a blown lead for one side and so a comeback for the other, with both teams'
+    counts through week w and where the collapse ranks all-time. Needs lg.load_wp (set by the build with win probability)."""
+    load = getattr(lg, "load_wp", None)
+    if not load:
+        return []
+    now, _ = season(lg, load, through=w)
+    past = alltime(getattr(lg, "past_sums", None) or [])
+    name = {o: lg.team[r] for r, o in lg.owner.items()}
+    count = lambda games, k: len(tally(games)[k])
+    every = sorted((g["best"] for src in (now, past) for games in src.values() for g in tally(games)["blown"]), reverse=True)
+    out = []
+    for o, games in now.items():
+        for g in tally(games)["blown"]:
+            if g["week"] != w:
+                continue
+            x = g["opp"]
+            out.append({"blew_it": name[o], "came_back": name[x], "score": f'{g["pa"]:.1f}-{g["pf"]:.1f}',
+                        "loser_peak_win_odds": pct(g["best"]), "winner_lowest_win_odds": pct(1 - g["best"]),
+                        "worst_collapse_rank_in_league_history": f'{every.index(g["best"]) + 1} of {len(every)}',
+                        "loser_blown_leads": {"this_season": count(now[o], "blown"), "all_time": count(now[o] + past.get(o, []), "blown")},
+                        "winner_comebacks": {"this_season": count(now[x], "back"), "all_time": count(now[x] + past.get(x, []), "back")}})
+    return sorted(out, key=lambda f: int(f["worst_collapse_rank_in_league_history"].split()[0]))
 
 
 def pct(p):

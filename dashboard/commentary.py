@@ -18,6 +18,7 @@ import re
 from dashboard import config, weekly
 from dashboard import stats
 from dashboard import nemesis
+from dashboard import swings
 from dashboard.stats import _optimal
 
 MODEL = "claude-opus-5-5"
@@ -116,6 +117,8 @@ def week_facts(lg, w, wp=None, odds_now=None, odds_prev=None):
         "records_broken": records_broken(lg, w),
         # players who hit a team this week and rank among its three worst all-time nemeses (most points scored against it)
         **({"nemesis_watch": nw} if (nw := nemesis.week_facts(lg, w)) else {}),
+        # games lost after being above 75% to win, which are the winner's comebacks from below 25%
+        **({"blown_leads_and_comebacks": sw} if (sw := swings.week_facts(lg, w)) else {}),
         **trade_facts(lg, w, "recap"),
         **dynasty_facts(lg, w, "recap"),
         **({"team_renames_this_week": rename_facts(lg, w)} if rename_facts(lg, w) else {}),

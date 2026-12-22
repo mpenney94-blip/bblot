@@ -285,6 +285,8 @@ def build(league_id, out, with_winprob=True, tabs="", past_sums=None):
     rid = {v: k for k, v in lg.team.items()}
     grid = stats.schedule_swap(lg, [rid[t] for t in order])
     wp_cache = {}
+    if with_winprob:
+        lg.load_wp = lambda w: load_winprob(lg, w, wp_cache)  # for the recap's blown leads and comebacks
     src = stats.sources(lg)
     week_links = ('<nav class="seasons weeks" aria-label="Past weeks" data-nosnap>'
                   + "".join(f'<a href="weeks/{w}.html">Week {w}</a>' for w in reversed(lg.weeks)) + '</nav>')
@@ -302,7 +304,7 @@ def build(league_id, out, with_winprob=True, tabs="", past_sums=None):
     proj_rows, proj_over, proj_under = weekly.vs_projection(lg)
     tr_rows, tr_league = weekly.trends(lg)
     dx = stats.draft_extras(lg)
-    swing, swing_gaps = swings.season(lg, lambda w: load_winprob(lg, w, wp_cache)) if with_winprob else ({}, [])
+    swing, swing_gaps = swings.season(lg, lg.load_wp) if with_winprob else ({}, [])
     S = {k: (t, h) for k, t, h in hub}
     S.update({
         "history": ("Past weeks", week_links),
