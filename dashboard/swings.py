@@ -11,7 +11,7 @@ BLOWN, COMEBACK = 0.75, 0.25  # a loss after being above BLOWN; a win after bein
 def season(lg, load, through=None):
     """({owner: [game]}, [weeks with no win probability]); load(week) gives winprob.win_probability's result or None.
     Regular season plus winners-bracket playoff games. game = {week, opp (owner), pf, pa, won, pre, best, worst, playoff}."""
-    pairs = [(w, {frozenset(p) for p in lg.opponent(w).items()}, False) for w in lg.weeks]
+    pairs = [(w, {frozenset(p) for p in lg.opponent(w).items()}, False) for w in lg.weeks if w in lg.reg_weeks]
     po = collections.defaultdict(set)
     for w, a, b in _playoff_games(lg):
         po[w].add(frozenset((a, b)))

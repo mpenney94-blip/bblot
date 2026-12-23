@@ -29,7 +29,7 @@ def season(lg, through=None):
     """{roster: {pid: [points, games, Counter(opposing roster -> games), [(week, opposing roster, points) in playoffs]]}}:
     points opponents' starters scored against each team, regular season plus winners-bracket playoff games."""
     out = collections.defaultdict(lambda: collections.defaultdict(lambda: [0.0, 0, collections.Counter(), []]))
-    games = [(w, r, o, False) for w in lg.weeks for r, o in lg.opponent(w).items()]
+    games = [(w, r, o, False) for w in lg.weeks if w in lg.reg_weeks for r, o in lg.opponent(w).items()]
     for w, a, b in _playoff_games(lg):
         games += [(w, a, b, True), (w, b, a, True)]
     if through is not None:  # as things stood after week `through`
@@ -65,7 +65,7 @@ def week_facts(lg, w, limit=6):
                 past[o][p] += row[0]
                 past_g[o][p] += row[1]
     ms = {m["roster_id"]: m for m in (lg.matchups[w] if w in lg.matchups else lg.client.matchups(lg.id, w))}
-    opp = lg.opponent(w) if w in lg.matchups else {}
+    opp = lg.opponent(w) if w in lg.matchups and w in lg.reg_weeks else {}  # playoff games come from the bracket
     for wk, a, b in _playoff_games(lg):
         if wk == w:
             opp.update({a: b, b: a})

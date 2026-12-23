@@ -49,24 +49,8 @@ class League:
         self.played = collections.defaultdict(set)  # week -> players who were active for a game
         self.raw = {}  # week -> player_id -> Sleeper's raw stat line (players who played)
         for w in self.weeks:
-            rows = winprob._fetch(f"https://api.sleeper.app/stats/nfl/{self.season}/{w}?season_type=regular"
-                                  + "".join(f"&position[]={p}" for p in POSITIONS))
-            for r in rows:
-                s = r.get("stats") or {}
-                if s.get("gp") or r["player_id"].isalpha():  # gms_active is set for injured players who sat
-                    self.raw.setdefault(w, {})[r["player_id"]] = s
-                    self.pts[r["player_id"]][w] = round(winprob.score_stats(s, self.scoring), 2)
-                    self.played[w].add(r["player_id"])
-            for m in self.matchups[w]:  # Sleeper's own numbers win where we have them
-                for pid, v in (m.get("players_points") or {}).items():
-                    self.pts[pid][w] = v
-        self.inactive = _inactive_players(self)  # (week, roster) -> taxi and IR players, who couldn't have been started
-        for w in self.weeks:  # they stay on the roster ("players") but come out of the lineup math ("players_points")
-            for m in self.matchups[w]:
-                out_ = self.inactive.get((w, m["roster_id"]), set())
-                if out_ and m.get("players_points"):
-                    m["inactive_points"] = {p: v for p, v in m["players_points"].items() if p in out_ and p not in m["starters"]}
-                    m["players_points"] = {p: v for p, v in m["players_points"].items() if p not in m["inactive_points"]}
+            self.load_points(w)
+        self.set_inactive(self.weeks)
         self.transactions = []
         for w in self.weeks + [self.weeks[-1] + 1] if self.weeks else []:
             self.transactions += [dict(t, leg=w) for t in c.transactions(league_id, w)]  # includes failed waiver claims
@@ -91,6 +75,30 @@ class League:
         self.bye = {w: all_teams - {t for g in sched if g["week"] == w for t in (g["home"], g["away"])} for w in {g["week"] for g in sched}}
 
     # ---- helpers
+    def set_inactive(self, weeks):
+        """Take taxi and IR players out of the lineup math for these weeks (they stay in the roster's "players")."""
+        self.inactive = _inactive_players(self)  # (week, roster) -> taxi and IR players, who couldn't have been started
+        for w in weeks:
+            for m in self.matchups[w]:
+                out_ = self.inactive.get((w, m["roster_id"]), set())
+                if out_ and m.get("players_points"):
+                    m["inactive_points"] = {p: v for p, v in m["players_points"].items() if p in out_ and p not in m["starters"]}
+                    m["players_points"] = {p: v for p, v in m["players_points"].items() if p not in m["inactive_points"]}
+
+    def load_points(self, w):
+        """Every player's league-scored points for week w, whose matchups must be loaded."""
+        rows = winprob._fetch(f"https://api.sleeper.app/stats/nfl/{self.season}/{w}?season_type=regular"
+                              + "".join(f"&position[]={p}" for p in POSITIONS))
+        for r in rows:
+            s = r.get("stats") or {}
+            if s.get("gp") or r["player_id"].isalpha():  # gms_active is set for injured players who sat
+                self.raw.setdefault(w, {})[r["player_id"]] = s
+                self.pts[r["player_id"]][w] = round(winprob.score_stats(s, self.scoring), 2)
+                self.played[w].add(r["player_id"])
+        for m in self.matchups[w]:  # Sleeper's own numbers win where we have them
+            for pid, v in (m.get("players_points") or {}).items():
+                self.pts[pid][w] = v
+
     def name_of(self, pid):
         if pid.isalpha():
             return f"{pid} D/ST"
@@ -146,7 +154,9 @@ def _inactive_players(lg):
     if os.path.exists(path):
         with open(path) as f:
             log = json.load(f)
-    if not lg.complete and lg.weeks is not None:
+    # once playoff weeks are scored, only the playoff view (whose weeks reach that far) may save the coming week's lists
+    behind = (lg.info["settings"].get("last_scored_leg") or 0) > (lg.weeks[-1] if lg.weeks else 0)
+    if not lg.complete and lg.weeks is not None and not behind:
         nxt = str((lg.weeks[-1] + 1) if lg.weeks else 1)
         snap = {str(r): sorted(lg.taxi_now.get(r, set()) | lg.reserve_now.get(r, set())) for r in lg.team}
         if log.get(nxt) != snap:

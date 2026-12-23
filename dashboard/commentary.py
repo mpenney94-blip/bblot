@@ -19,6 +19,7 @@ from dashboard import config, weekly
 from dashboard import stats
 from dashboard import nemesis
 from dashboard import swings
+from dashboard import playoffs
 from dashboard.stats import _optimal
 
 MODEL = "claude-opus-5-5"
@@ -53,12 +54,12 @@ def dynasty_facts(lg, w, kind):
     """Each team's dynasty situation (contender, rebuilding, failed tank, failed push...), for the latest recap and the
     coming week's preview only: it describes rosters and trades as they stand today, so older weeks' columns skip it."""
     latest = (w == lg.weeks[-1]) if kind == "recap" else (w == lg.next_week)
-    if lg.complete or not latest:
+    if (lg.complete and not getattr(lg, "current", False)) or not latest:
         return {}
     if "_dyn_tags" not in lg.__dict__:
         from dashboard import dynasty  # late import: dynasty imports render, which the columns don't otherwise need
         try:
-            lg._dyn_tags = dynasty.tags_for_columns(lg)
+            lg._dyn_tags = dynasty.tags_for_columns(getattr(lg, "regular", lg))
         except Exception as e:  # the columns can do without it
             print(f"dynasty tags skipped: {e!r}")
             lg._dyn_tags = {}
@@ -77,9 +78,11 @@ def week_facts(lg, w, wp=None, odds_now=None, odds_prev=None):
             vals = [s[1] if i else 1 - s[1] for s in series]
             wpm[side] = {"pregame": _p(vals[0]), "low": _p(min(vals)), "high": _p(max(vals))}
 
-    habits = season_habits(lg, w)
-    form = recent_form(lg, w)
-    vs_hist = season_vs_history(lg, w)
+    reg, rw = _regular(lg, w)
+    habits = season_habits(reg, rw)
+    form = recent_form(reg, rw)
+    vs_hist = season_vs_history(reg, rw)
+    bracket = playoffs.games(lg, w)
 
     def side(r):
         m = ms[r]
@@ -103,13 +106,19 @@ def week_facts(lg, w, wp=None, odds_now=None, odds_prev=None):
     games = []
     for a, b in weekly._pairs(lg, w):
         x, y = side(a), side(b)
+        if bracket:
+            for s, r in ((x, a), (y, b)):  # the record stops at the regular season
+                s["regular_season_record"] = s.pop("record_after")
+                s.pop("streak")
+                s["next_week"] = playoffs.next_game(lg, w, r)
         win, lose = (x, y) if x["score"] >= y["score"] else (y, x)
         games.append({"winner": win, "loser": lose, "margin": round(win["score"] - lose["score"], 1),
-                      "bench_would_have_flipped_it": lose["best_possible_lineup"] > win["score"]})
+                      "bench_would_have_flipped_it": lose["best_possible_lineup"] > win["score"],
+                      **({"playoff_game": bracket[frozenset((a, b))]} if frozenset((a, b)) in bracket else {})})
     games.sort(key=lambda g: g["margin"])
     aw = weekly.awards(lg, w, wp)
     facts = {
-        "week": w, "league": lg.name, "median_score": round(sorted(sc.values())[len(sc) // 2], 1),
+        "season": lg.season, "week": w, "league": lg.name, **playoffs.facts(lg, w), "median_score": round(sorted(sc.values())[len(sc) // 2], 1),
         "high_score": [lg.team[max(sc, key=sc.get)], round(max(sc.values()), 1)],
         "low_score": [lg.team[min(sc, key=sc.get)], round(min(sc.values()), 1)],
         "games_closest_first": games,
@@ -123,11 +132,20 @@ def week_facts(lg, w, wp=None, odds_now=None, odds_prev=None):
         **dynasty_facts(lg, w, "recap"),
         **({"team_renames_this_week": rename_facts(lg, w)} if rename_facts(lg, w) else {}),
     }
+    if bracket and w == lg.playoff_start + playoffs.rounds(lg) - 1:
+        place = stats._finishes(lg)
+        facts["playoffs"]["final_standings"] = {place[r]: lg.team[r] for r in sorted(place, key=place.get)}
     if odds_now and odds_prev:
         prev = {x["team"]: x["playoffs"] for x in odds_prev}
         moves = sorted(((x["team"], _p(prev.get(x["team"], 0)), _p(x["playoffs"])) for x in odds_now), key=lambda t: t[2] - t[1])
         facts["playoff_odds_moves"] = {"biggest_drop": moves[0], "biggest_rise": moves[-1]}
     return facts
+
+
+def _regular(lg, w):
+    """(league, week) to use for season-long background: the regular season's last week once the playoffs start."""
+    reg = getattr(lg, "regular", lg)
+    return reg, min(w, reg.weeks[-1]) if reg.weeks else w
 
 
 def _ordinal(n):
@@ -232,11 +250,15 @@ def _all_games(lg, before):
     games) plus this season's regular-season games before week `before`."""
     out = [(x["season"], w, a, sa, b, sb, pl) for x in _past(lg) for w, a, sa, b, sb, pl in x.get("games", [])]
     for w in lg.weeks:
-        if w >= before:
+        if w >= before or w not in lg.reg_weeks:
             continue
         sc = lg.scores(w)
         for a, b in {tuple(sorted(p)) for p in lg.opponent(w).items()}:
             out.append((lg.season, w, lg.owner[a], round(sc[a], 2), lg.owner[b], round(sc[b], 2), False))
+    for w, a, b in nemesis._playoff_games(lg):
+        if w < before and w in lg.weeks:
+            sc = lg.scores(w)
+            out.append((lg.season, w, lg.owner[a], round(sc[a], 2), lg.owner[b], round(sc[b], 2), True))
     return out
 
 
@@ -532,7 +554,7 @@ def records_broken(lg, w):
     """Notable records set in week w: team scores (season and all-time), single-game player scores, bench disasters."""
     out = []
     sc = lg.scores(w)
-    earlier = [lg.scores(x)[r] for x in lg.weeks if x < w for r in lg.team]
+    earlier = [v for x in lg.weeks if x < w for v in lg.scores(x).values()]
     hist = [v for g in _all_games(lg, w) for v in (g[3], g[5])]
     for r, v in sc.items():
         t = lg.team[r]
@@ -596,9 +618,11 @@ def preview_facts(lg, w, odds=None, min_ppg=8.0):
                 hurt.append(f"{lg.name_of(p)} ({st}, {ppg[p]:.1f}/gm)")
         return byes, hurt
 
-    habits = season_habits(lg, w - 1)
-    form = recent_form(lg, w - 1)
-    vs_hist = season_vs_history(lg, w - 1)
+    reg, rw = _regular(lg, w - 1)
+    habits = season_habits(reg, rw)
+    form = recent_form(reg, rw)
+    vs_hist = season_vs_history(reg, rw)
+    bracket = playoffs.games(lg, w)
     out = []
     for g in games:
         sides = []
@@ -616,12 +640,21 @@ def preview_facts(lg, w, odds=None, min_ppg=8.0):
                           "trophy_case": trophy_case(lg, rid[s["team"]]),
                           "season_habits": habits.get(rid[s["team"]]), "recent_form": form.get(rid[s["team"]]),
                           "season_vs_history": vs_hist.get(rid[s["team"]])})
+        ids = frozenset(rid[s["team"]] for s in sides)
+        if bracket:  # no odds left to quote, and the record stops at the regular season
+            for s in sides:
+                s["regular_season_record"] = s.pop("record")
+                s["regular_season_finish"] = s.pop("standing")
+                for k in ("streak", "playoff_odds", "first_round_bye_odds", "last_place_odds", "history_in_week_number"):
+                    s.pop(k)
         same_div = sides[0]["division"] is not None and sides[0]["division"] == sides[1]["division"]
         out.append({"favorite": sides[0], "underdog": sides[1], "favorite_win_chance": _p(g["p"]),
                     "spread": round(g["spread"], 1), "division_game": same_div,
+                    **({"playoff_game": bracket[ids]} if ids in bracket else {}),
                     "head_to_head": head_to_head(lg, rid[sides[0]["team"]], rid[sides[1]["team"]], w)})
     left = [x for x in lg.reg_weeks if x >= w]
-    return {"week": w, "league": lg.name, "regular_season_weeks_left_including_this_one": len(left),
+    return {"season": lg.season, "week": w, "league": lg.name, **playoffs.facts(lg, w),
+            **({} if bracket else {"regular_season_weeks_left_including_this_one": len(left)}),
             "playoff_teams": lg.playoff_teams, "games_closest_first": out, **trade_facts(lg, w, "preview"),
             **dynasty_facts(lg, w, "preview"),
             **({"team_renames_this_week": rename_facts(lg, w)} if rename_facts(lg, w) else {})}
@@ -669,6 +702,13 @@ def _claude(kind, facts):
                           "person, rub in the most one-sided head-to-head records, hype the dead-even rivalries, and work in playoff "
                           "meetings and titles where they make it sting. Team names in the facts are each manager's current team name.",
                }[kind]
+        if facts.get("playoffs"):
+            ask += (" This is a playoff week, so lead with the championship bracket and give the bottom bracket its own paragraph or two. Every "
+                    "game's playoff_game says which bracket it is in and what was riding on it; get the stakes right, including which way "
+                    "the bottom bracket runs (playoffs.bottom_bracket). Teams on a bye didn't play. ")
+            ask += ("Say who moves on to what (next_week). If playoffs.final_standings is there, the season is over: crown the champion, bury last "
+                    "place, and wrap up the year." if kind == "recap" else "There are no playoff odds any more: it's win or go home, or in the "
+                    "bottom bracket, whatever its stakes say.")
         if kind == "preview" and "since_earlier_column" in facts:
             ask += (" This is an update of the earlier column for the same week (in since_earlier_column), written a few days ago. "
                     "Write a fresh column rather than repeating its jokes, and call out what changed since then where it's worth it "
@@ -716,6 +756,9 @@ def _recap_lines(f, rnd):
         f"{_b(blow['loser']['team'])} got beaten by {blow['margin']} by {_b(blow['winner']['team'])}. Somebody check on them; "
         f"actually, don't, they need to sit with this.",
     ]))
+    for x in [x for x in g if (x.get("playoff_game") or {}).get("game") in ("Championship", "Last-place game")]:
+        out.append(f"{x['playoff_game']['game']}: {_b(x['winner']['team'])} beat {_b(x['loser']['team'])}, "
+                   f"{x['winner']['score']} to {x['loser']['score']} ({x['playoff_game']['stakes']}).")
     lo, hi = f["low_score"], f["high_score"]
     out.append(f"{_b(hi[0])} led the league with {hi[1]}, while {_b(lo[0])} put up {lo[1]}, which is technically a score in the "
                f"same way a participation trophy is technically a trophy.")
@@ -758,7 +801,12 @@ def _preview_lines(f, rnd):
     out = []
     top = g[0]
     a, b = top["favorite"], top["underdog"]
-    out.append(f"Game of the week: {_b(a['team'])} ({a['record']}) vs. {_b(b['team'])} ({b['record']}), a {top['favorite_win_chance']}–"
+    rec = lambda s: s.get("record") or s.get("regular_season_record")
+    for x in g:
+        if x.get("playoff_game"):
+            p = x["playoff_game"]
+            out.append(f"{p['game']}: {_b(x['favorite']['team'])} ({x['favorite_win_chance']}%) vs. {_b(x['underdog']['team'])}; {p['stakes']}.")
+    out.append(f"Game of the week: {_b(a['team'])} ({rec(a)}) vs. {_b(b['team'])} ({rec(b)}), a {top['favorite_win_chance']}–"
                f"{100 - top['favorite_win_chance']} coin flip" + (" between division rivals" if top["division_game"] else "")
                + ". Somebody's group chat is about to get very quiet.")
     big = g[-1]
@@ -785,6 +833,8 @@ def _preview_lines(f, rnd):
     if hist:
         s, n = hist[0]
         out.append(f"History lesson: {_b(s['team'])} {n}. Calendars don't lie.")
+    if f.get("playoffs"):
+        return out  # nobody has playoff odds any more
     bubble = sorted((s for s in sides if 25 <= s["playoff_odds"] <= 75), key=lambda s: abs(s["playoff_odds"] - 50))
     if bubble:
         s = bubble[0]
@@ -867,6 +917,21 @@ def _preview_changes(old, new):
     return out
 
 
+def _written_for(kind, facts):
+    """Columns already written for this week of this season, oldest first. The cache outlives a season, so one written for
+    the same week number of an earlier season doesn't count."""
+    def season(path):
+        d = _load_meta(path)
+        when = (d.get("written") or "")[:7]
+        return (d.get("facts") or {}).get("season") or (str(int(when[:4]) - (when[5:] < "06")) if when else None)
+    done = sorted(glob.glob(os.path.join(CACHE, f"{kind}-{facts['week']}-*.json")), key=os.path.getmtime)
+    return [p for p in done if not facts.get("season") or season(p) in (None, str(facts["season"]))]
+
+
+def has_column(kind, season, week):
+    return bool(_written_for(kind, {"season": season, "week": week}))
+
+
 def write(kind, facts, use_claude=True, final=False):
     """Paragraphs of HTML for 'recap', 'preview' or 'rivalry', plus who wrote them. use_claude=False sticks to the built-in writer.
 
@@ -887,8 +952,7 @@ def write(kind, facts, use_claude=True, final=False):
         keep = os.environ.get("RIVALRY_REFRESH") != "1" or (age is not None and age < RIVALRY_EVERY_DAYS)
     if use_claude and keep and not os.path.exists(path):
         # reuse the latest column written for this week, even if the stats behind it have shifted since.
-        # Only Claude-written seasons are cached, so no other season matches.
-        done = sorted(glob.glob(os.path.join(CACHE, f"{kind}-{facts['week']}-*.json")), key=os.path.getmtime)
+        done = _written_for(kind, facts)
         if done:
             path = done[-1]
     if os.path.exists(path):
@@ -897,7 +961,7 @@ def write(kind, facts, use_claude=True, final=False):
         ask_facts = facts
         if kind == "preview" and use_claude:
             # a rewrite of this week's preview (Thursday after Tuesday's): show the writer what it said and what changed since
-            earlier = sorted(glob.glob(os.path.join(CACHE, f"{kind}-{facts['week']}-*.json")), key=os.path.getmtime)
+            earlier = _written_for(kind, facts)
             if earlier:
                 old_paras, old_facts = _load(earlier[-1])
                 if old_paras:

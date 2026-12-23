@@ -14,7 +14,7 @@ import random
 import shutil
 
 import winprob
-from dashboard import commentary, config, dynasty, nemesis, render, stats, swings, weekly
+from dashboard import commentary, config, dynasty, nemesis, playoffs, render, stats, swings, weekly
 from dashboard.render import esc
 
 
@@ -226,18 +226,27 @@ def week_hub(lg, w, with_winprob, wp_cache, odds, div_names):
         wp_html = winprob_section(lg, w, wp_cache)
         wp = wp_cache.get(w)
     more = lg.reg_weeks and w < lg.reg_weeks[-1]
-    pw_prev = {x["team"]: x["rank"] for x in weekly.power(lg, w - 1)} if w - 1 in lg.weeks else {}
+    playoff = playoffs.is_playoff(lg, w)
+    claude = not lg.complete or lg.current  # the current league keeps its columns once Sleeper marks the season complete
+    pw_prev = {x["team"]: x["rank"] for x in weekly.power(lg, w - 1)} if w - 1 in lg.weeks and not playoff else {}
     out = [("recap", f"Week {w} recap", render.recap_tiles(stats.recap(lg, w))),
            ("awards", f"Week {w} awards", render.awards_tiles(weekly.awards(lg, w, wp), w)),
-           ("column", "The week in review", render.column(*commentary.write("recap", commentary.week_facts(lg, w, wp, po(w), po(w - 1)), not lg.complete)))]
+           ("column", "The week in review", render.column(*commentary.write("recap", commentary.week_facts(lg, w, wp, *((None, None) if playoff else (po(w), po(w - 1)))), claude)))]
     if with_winprob:
         out.append(("winprob", f"Week {w} win probability", wp_html))
-    out.append(("power", "Power rankings", render.power_table(weekly.power(lg, w), pw_prev)))
+    if not playoff:
+        out.append(("power", "Power rankings", render.power_table(weekly.power(lg, w), pw_prev)))
     if more:
         out += [("playoffs", "Playoff odds", render.playoff_table(po(w), po(w - 1), lg.playoff_teams, div_names)),
                 ("preview", f"Week {w + 1} preview", render.preview_cards(weekly.preview(lg, w + 1), w + 1)),
                 ("lookahead", f"Week {w + 1} trash talk", render.column(*commentary.write("preview", commentary.preview_facts(lg, w + 1, po(w)), not lg.complete,
                                                                                                    final=w + 1 <= lg.weeks[-1])))]
+    elif lg.current and playoffs.is_playoff(lg, w + 1):
+        out.append(("preview", f"Week {w + 1} playoff preview", render.preview_cards(weekly.preview(lg, w + 1), w + 1)))
+        played = w + 1 <= (lg.info["settings"].get("last_scored_leg") or 0)
+        facts = commentary.preview_facts(lg, w + 1)
+        if facts and (not played or commentary.has_column("preview", lg.season, w + 1)):  # never write a preview after the fact
+            out.append(("lookahead", f"Week {w + 1} trash talk", render.column(*commentary.write("preview", facts, claude, final=played))))
     return out
 
 
@@ -273,6 +282,7 @@ def injury_summary(lg, rows):
 
 def build(league_id, out, with_winprob=True, tabs="", past_sums=None):
     lg = stats.League(league_id)
+    lg.current = past_sums is not None  # the newest season (build_all gives only that one its predecessors)
     lg.past_sums = past_sums or []  # earlier seasons' summaries, for the columns' background facts
     now = dt.datetime.now(dt.timezone.utc)
     if not lg.weeks:
@@ -288,14 +298,19 @@ def build(league_id, out, with_winprob=True, tabs="", past_sums=None):
     if with_winprob:
         lg.load_wp = lambda w: load_winprob(lg, w, wp_cache)  # for the recap's blown leads and comebacks
     src = stats.sources(lg)
+    plg = playoffs.view(lg) if lg.current else None  # the league with its scored playoff weeks, for the weekly sections only
+    if plg:
+        commentary.team_name_log(plg)  # first, so a rename made now is logged against the right week
+    all_weeks = plg.weeks if plg else lg.weeks
+    newest = all_weeks[-1]
     week_links = ('<nav class="seasons weeks" aria-label="Past weeks" data-nosnap>'
-                  + "".join(f'<a href="weeks/{w}.html">Week {w}</a>' for w in reversed(lg.weeks)) + '</nav>')
+                  + "".join(f'<a href="weeks/{w}.html">Week {w}</a>' for w in reversed(all_weeks)) + '</nav>')
 
     # week-to-week hub
     meta = lg.info.get("metadata") or {}
     div_names = {int(k.split("_")[1]): v for k, v in meta.items() if k.startswith("division_") and k.split("_")[1].isdigit()}
     odds = {}
-    hub = week_hub(lg, last, with_winprob, wp_cache, odds, div_names)
+    hub = week_hub(plg or lg, newest, with_winprob, wp_cache, odds, div_names)
     season_games = [(lg.season, *g) for g in stats.game_list(lg) if not g[5]]
     team_html = lambda o, _s: f'<span class="team">{esc(next((n for r, n in lg.team.items() if lg.owner[r] == o), "?"))}</span>'
     startup = int(lg.season) == config.FIRST_SEASON  # the 2025 draft was the dynasty startup; every one after is an annual expansion draft
@@ -367,7 +382,7 @@ def build(league_id, out, with_winprob=True, tabs="", past_sums=None):
     dyn = dynasty.sections(lg) if not lg.complete else []
     S.update({k: (t, h) for k, t, h in dyn})
     groups = [
-        ("this-week", "This week", f"What happened in week {last} and what’s coming next. These change every week.",
+        ("this-week", "This week", f"What happened in week {newest} and what’s coming next. These change every week.",
          [k for k, _, _ in hub] + ["history"]),
         ("scoring", "Scoring", f"Weeks 1–{last}: how many points every team put up, how lucky it was, and where the points came from.",
          ["standings", "trends", "projections", "close", "swings", "sub100", "highloss", "peaks", "nemeses", "flags", "kickers", "coaches", "schedule", "carry", "boom-bust", "team-grid"]),
@@ -385,7 +400,7 @@ def build(league_id, out, with_winprob=True, tabs="", past_sums=None):
            + "".join(f'<div class="grp"><span><a href="#{gid}" style="all:unset;cursor:pointer">{name}</a></span>'
                      + "".join(f'<a href="#{k}">{esc(S[k][0])}{"" if lg.complete else new_tag(k)}</a>' for k in keys) + '</div>' for gid, name, _, keys in groups)
            + '</nav>')
-    when = (f"{lg.season} season · final" + (f" · 🏆 {esc(lg.champion)}" if lg.champion else "")) if lg.complete else f"{lg.season} season · through week {last}"
+    when = (f"{lg.season} season · final" + (f" · 🏆 {esc(lg.champion)}" if lg.champion else "")) if lg.complete else f"{lg.season} season · {'playoffs · ' if plg else ''}through week {newest}"
     body = (f'{tabs}<header class="site"><div><div class="eyebrow">{when}</div><h1>{esc(lg.name)}</h1></div></header>{toc}'
             + "".join(f'<div class="group-head" id="{gid}"><h2>{name}</h2><p>{blurb}</p></div>'
                       + "".join(f'<section id="{k}"><h2>{esc(S[k][0])}</h2>{S[k][1]}</section>' for k in keys) for gid, name, blurb, keys in groups)
@@ -393,15 +408,15 @@ def build(league_id, out, with_winprob=True, tabs="", past_sums=None):
     os.makedirs(os.path.join(out, "weeks"), exist_ok=True)
     with open(os.path.join(out, "index.html"), "w") as f:
         f.write(render.page(f"{lg.name} dashboard", body, f"{lg.name} {lg.season}: all-play standings, win probability, schedule swap, bench, waivers, trades and draft."))
-    for w in lg.weeks:
+    for w in all_weeks:
         parts = [f'<p><a href="../index.html">← {esc(lg.name)} dashboard</a></p><div class="eyebrow">{lg.season} season</div><h1>Week {w}</h1>']
-        if lg.complete:  # finished seasons keep the short week pages
+        if lg.complete and not lg.current:  # finished seasons keep the short week pages
             parts.append(f'<section><h2>Recap</h2>{render.recap_tiles(stats.recap(lg, w))}</section>')
             if with_winprob:
                 parts.append(f'<section><h2>Win probability</h2>{winprob_section(lg, w, wp_cache)}</section>')
         else:
-            secs = hub if w == last else week_hub(lg, w, with_winprob, wp_cache, odds, div_names)
-            nav = " ".join(f'<a href="{w2}.html">Week {w2}</a>' if w2 != w else f'<b>Week {w2}</b>' for w2 in lg.weeks)
+            secs = hub if w == newest else week_hub(lg if w in lg.weeks else plg, w, with_winprob, wp_cache, odds, div_names)
+            nav = " ".join(f'<a href="{w2}.html">Week {w2}</a>' if w2 != w else f'<b>Week {w2}</b>' for w2 in all_weeks)
             parts.append(f'<nav class="toc" aria-label="Sections"><div class="grp"><span>Week {w}</span>'
                          + "".join(f'<a href="#{k}">{esc(t)}</a>' for k, t, _ in secs) + '</div></nav>'
                          + "".join(f'<section id="{k}"><h2>{esc(t)}</h2>{h}</section>' for k, t, h in secs)
