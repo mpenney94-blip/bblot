@@ -9,6 +9,8 @@ real-life news worth a mention. Columns should bring these up now and then, when
   any player not on a roster. Only 2025 on counts here.
 - FAAB was $100 in 2025 and $1,000 from 2026, so waiver spending is talked about as a share of the budget.
 - Rosters carry 3 taxi spots and 2 IR spots.
+- There is no toilet bowl in this league, so never use that name. The teams that miss the playoffs play a normal consolation
+  bracket: winners move on to play for 7th, and the two first-round losers meet in the last-place game (loser finishes 12th).
 
 ## Traditions
 (None recorded yet. Add them here: punishments, trophies, rivalries, running jokes.)
