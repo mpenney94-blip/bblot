@@ -210,8 +210,10 @@ def awards(lg, w, wp=None):
 def preview(lg, w):
     if w not in lg.reg_weeks and (not lg.playoff_start or w >= lg.playoff_start + 3):
         return []
+    from dashboard import playoffs  # late import: playoffs imports stats, as this module does
     ms = {m["roster_id"]: m for m in lg.matchups_for(w)}
     proj, _ = lg.proj(w)
+    bracket = playoffs.games(lg, w)
     games = []
     for a, b in _pairs(lg, w):
         side = []
@@ -229,7 +231,8 @@ def preview(lg, w):
         pa = .5 * (1 + math.erf((side[0]["proj"] - side[1]["proj"]) / (sd * math.sqrt(2))))
         if pa < .5:
             side, pa = side[::-1], 1 - pa
-        games.append({"fav": side[0], "dog": side[1], "p": pa, "spread": side[0]["proj"] - side[1]["proj"]})
+        games.append({"fav": side[0], "dog": side[1], "p": pa, "spread": side[0]["proj"] - side[1]["proj"],
+                      "playoff": bracket.get(frozenset((a, b)))})
     return sorted(games, key=lambda g: g["p"])
 
 

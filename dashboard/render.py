@@ -1468,16 +1468,19 @@ def awards_tiles(aw, week):
 
 def preview_cards(games, week):
     if not games:
-        return '<div class="panel muted">No more regular-season games to preview.</div>'
+        return '<div class="panel muted">Next week’s matchups aren’t set yet.</div>'
     cards = []
-    for g in games:
+    for g in sorted(games, key=lambda g: (g.get("playoff") or {}).get("bracket", "") != "championship bracket"):  # title games first, then the closest
         f, d = g["fav"], g["dog"]
         def side(x, cls):
             key = f'{esc(x["key"][0])} {x["key"][1]:.1f}' if x["key"] else ""
             empty = (f'<div class="neg" style="font-size:12px">No projection (bye/out): {esc(", ".join(x["empty"]))}</div>' if x["empty"] else "")
             return (f'<div><div class="team {cls}">{esc(x["team"])}</div><div style="font:700 26px/1.1 var(--display)">{x["proj"]:.1f}</div>'
                     f'<div class="muted" style="font-size:13px">Key player: {key}</div>{empty}</div>')
-        cards.append(f'<div class="panel" style="display:grid;gap:8px">'
+        po = g.get("playoff")
+        tag = (f'<div><div class="eyebrow">{esc(po["game"])}</div><div class="muted" style="font-size:13px">{esc(po["stakes"][:1].upper() + po["stakes"][1:])}</div></div>'
+               if po else "")
+        cards.append(f'<div class="panel" style="display:grid;gap:8px;align-content:start">{tag}'
                      f'<div style="display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:start">{side(f, "dot-a")}'
                      f'<div class="muted" style="padding-top:22px">vs</div><div style="text-align:right">{side(d, "dot-b")}</div></div>'
                      f'<div class="stack" style="height:10px"><span style="flex:{g["p"]:.3f};background:var(--a)"></span><span style="flex:{1 - g["p"]:.3f};background:var(--b)"></span></div>'
