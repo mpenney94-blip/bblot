@@ -33,13 +33,15 @@ class SleeperClient:
         if params:
             url += "?" + urllib.parse.urlencode(params)
         req = urllib.request.Request(url, headers={"User-Agent": "montana60-sleeper-client"})
-        try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                body = resp.read()
-        except urllib.error.HTTPError as e:
-            raise SleeperError(f"GET {url} failed: HTTP {e.code}") from e
-        except urllib.error.URLError as e:
-            raise SleeperError(f"GET {url} failed: {e.reason}") from e
+        for attempt in range(6):  # up to about 30 seconds of retries: one hiccup shouldn't lose a whole site build
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    body = resp.read()
+                break
+            except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+                if attempt == 5 or getattr(e, "code", None) in (400, 401, 403, 404):
+                    raise SleeperError(f"GET {url} failed: {e}") from None
+                time.sleep(2 ** attempt)
         # Sleeper returns a literal `null` for unknown users/leagues
         return json.loads(body) if body else None
 
