@@ -34,15 +34,20 @@ ESPN_TO_SLEEPER_TEAM = {"WSH": "WAS"}
 GAME_SECONDS = 3600
 
 
-def _fetch(url, retries=3):
+class FetchError(OSError):
+    """A page that couldn't be read. Plain text only, so it survives the trip back from a parallel season build
+    (urllib's own HTTPError holds an open connection and can't be passed between processes)."""
+
+
+def _fetch(url, retries=5):
     req = urllib.request.Request(url, headers={"User-Agent": "montana60-winprob"})
     for attempt in range(retries + 1):
         try:
             with urllib.request.urlopen(req, timeout=60) as resp:
                 return json.load(resp)
-        except (urllib.error.URLError, TimeoutError):  # a read that times out raises TimeoutError, not URLError
-            if attempt == retries:
-                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:  # a read that times out raises TimeoutError, not URLError
+            if attempt == retries or getattr(e, "code", None) == 404:
+                raise FetchError(f"GET {url} failed after {attempt + 1} tries: {e}") from None
             time.sleep(2 ** attempt)
 
 
